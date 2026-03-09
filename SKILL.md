@@ -18,138 +18,93 @@ user-invocable: true
 
 ## 前置条件
 
-### 1. 飞书 MCP 已配置
-
-确保 `mcp__feishu-mcp` 服务已配置并可用。
-
-### 2. NotebookLM 已认证
-
-首次使用需要认证:
-```bash
-source ~/.claude/skills/anything-to-notebooklm/.venv/bin/activate
-notebooklm login
-notebooklm list  # 验证认证成功
-```
-
-### 3. 飞书自建应用权限
-
-设置文档公开分享需要飞书自建应用的 App ID 和 App Secret，并开通 `drive:permission` 权限。凭证配置在环境变量 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET` 中。
-
-## 路径定义
-
-```
-# 默认文件夹 Token（需要替换为你自己的）
-key_folder = YOUR_FEISHU_FOLDER_TOKEN
-
-# 输出目录（不存在则创建）
-path_output = /data/notebooklm/{yyyy-mm-dd}
-
-# 文件名（不带连字符）
-file_name = 大模型动态{yyyymmdd}
-
-# 各文件完整路径
-file_md     = {path_output}/{file_name}.md       # Markdown 文档
-file_audio  = {path_output}/{file_name}.m4a      # 音频文件
-file_video  = {path_output}/{file_name}.mp4      # 视频文件
-file_log    = {path_output}/{file_name}.log      # 处理日志
-file_status = {path_output}/{file_name}.status   # 状态文件
-file_pid    = {path_output}/{file_name}.pid      # 进程ID文件
-```
+1. **飞书 MCP** - `mcp__feishu-mcp` 服务已配置
+2. **NotebookLM 认证** - 首次使用需运行 `notebooklm login`
+3. **飞书应用权限** - 需要 `drive:permission` 权限，凭证配置在环境变量
 
 ---
 
-## 一、获取最新飞书文档
+## 参数定义
 
-### 1.1 获取文件夹文件列表
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| `key_folder` | 飞书文件夹ID | 需要配置你自己的 |
+| `path_output` | 输出目录 | `/data/notebooklm/{yyyy-mm-dd}` |
+| `file_name` | 文件名前缀 | `大模型动态{yyyymmdd}` |
+| `file_md` | Markdown文件 | `{path_output}/{file_name}.md` |
+| `file_audio` | 音频文件 | `{path_output}/{file_name}.m4a` |
+| `file_video` | 视频文件 | `{path_output}/{file_name}.mp4` |
+| `file_log` | 日志文件 | `{path_output}/{file_name}.log` |
+| `file_status` | 状态文件 | `{path_output}/{file_name}.status` |
 
-使用 feishu-mcp 工具获取文件列表:
+---
+
+## 步骤一：获取飞书文档
+
+### 1.1 获取最新文档
 
 ```
-mcp__feishu-mcp__get_feishu_folder_files(folderToken="YOUR_FEISHU_FOLDER_TOKEN")
+mcp__feishu-mcp__get_feishu_folder_files(folderToken="{key_folder}")
 ```
 
-返回按修改时间排序的文件列表，取最新的一篇文档。
-
-**关键信息提取**:
-- 文档标题: `大模型动态yyyy-mm-dd` 格式
-- 文档链接: `url_doc`
-- 文档ID: `document_id`
+返回文件列表，取最新一篇。提取：
+- `title` - 文档标题（格式：大模型动态yyyy-mm-dd）
+- `url_doc` - 文档链接
+- `document_id` - 文档ID
 
 ### 1.2 解析日期
 
-```
-标题格式: 大模型动态2026-03-08
-解析得到: yyyy=2026, mm=03, dd=08
-file_name = 大模型动态20260308
-```
+从标题解析：`大模型动态2026-03-08` → `yyyy=2026, mm=03, dd=08`
 
-### 1.3 生成主标题和副标题
+### 1.3 生成标题
 
 ```
 主标题(Title): 大模型动态yyyy-mm-dd
-副标题(Subtitle): 基于文档内容，提取不超过20个字的概要
+副标题(Subtitle): 从文档内容提取，不超过20字
 ```
 
-**示例**:
-```
-主标题: 大模型动态2026-03-08
-副标题: Kimi收入暴增，Gemini攻克物理难题
-```
+### 1.4 解析并保存
 
-### 1.4 分块读取文档内容
+**关键**：飞书返回的是双重嵌套 JSON，内容会保存到临时文件。
 
-**重要**: 飞书文档可能很长，必须使用分块读取策略，避免上下文溢出。
+```bash
+# 使用专用脚本解析飞书文档 JSON
+python3 ~/.claude/skills/feishu-to-podcast/scripts/parse_feishu_doc.py \
+    <临时文件路径> \
+    {file_md}
 
-```python
-# 1. 获取文档结构（不读取内容）
-blocks = mcp__feishu-mcp__get_feishu_document_blocks(documentId="xxx")
-
-# 2. 分批读取文本内容
-content_parts = []
-for block in blocks:
-    if block['block_type'] in [2, 3]:  # text, heading
-        # 读取单个块的内容
-        content_parts.append(block_content)
-
-# 3. 合并内容
-full_content = "\n\n".join(content_parts)
+# 输出包含 title, subtitle, line_count 等信息
 ```
 
-### 1.5 保存为 Markdown
-
-将文档内容保存到:
-```
-{file_md} = /data/notebooklm/2026-03-08/大模型动态20260308.md
-```
+脚本自动处理：
+- 解析双重嵌套 JSON 结构
+- 提取文本并转换为 Markdown
+- 移除正文中的 URL
+- 提取副标题
 
 ---
 
-## 二、生成语音播客
+## 步骤二：生成播客
 
-使用 `anything-to-notebooklm` SKILL 生成音视频播客。
-
-### 2.1 激活虚拟环境
+### 2.1 创建笔记本
 
 ```bash
 source ~/.claude/skills/anything-to-notebooklm/.venv/bin/activate
-```
 
-### 2.2 创建笔记本并添加源
-
-```bash
 # 创建笔记本
-notebooklm create "大模型动态{日期}"
+notebooklm create "{Title}" --json
 # 返回 notebook_id
 
 # 添加源文件
-notebooklm source add {file_md} --wait
+notebooklm source add {file_md} -n {notebook_id} --json
 ```
 
-### 2.3 提交音频生成任务（异步）
+### 2.2 提交音频任务
+
+**先提交音频，再提交视频。不要重复提交！**
 
 ```bash
-# 日期字符串格式: 2026年3月8号
-date_str="{yyyy}年{m}月{d}号"
+date_str="{yyyy}年{m}月{d}号"  # 例：2026年3月8号
 
 notebooklm generate audio \
     "注意：
@@ -158,12 +113,13 @@ notebooklm generate audio \
 3、生成的音频时长不要超过10分钟" \
     --language zh_Hans \
     --length short \
+    -n {notebook_id} \
     --json \
     --no-wait
 # 返回 audio_id
 ```
 
-### 2.4 提交视频生成任务（异步）
+### 2.3 提交视频任务
 
 ```bash
 notebooklm generate video \
@@ -174,15 +130,13 @@ notebooklm generate video \
 4、生成的视频时长不要超过10分钟" \
     --language zh_Hans \
     --style classic \
+    -n {notebook_id} \
     --json \
     --no-wait
 # 返回 video_id
 ```
 
-### 2.5 异步轮询
-
-音视频生成时间较长，使用后台脚本异步轮询:
-
+### 2.4 启动后台轮询
 ```bash
 nohup python3 ~/.claude/skills/feishu-to-podcast/scripts/poll_podcast.py \
     --notebook-id {notebook_id} \
@@ -194,57 +148,35 @@ nohup python3 ~/.claude/skills/feishu-to-podcast/scripts/poll_podcast.py \
     --status-file {file_status} \
     --log-file {file_log} \
     --pid-file {file_pid} \
-    --poll-interval 10 \
+    --poll-interval 60 \
     --timeout 3600 \
     --download-timeout 3600 \
     --max-retries 5 \
     > /dev/null 2>&1 &
 ```
 
-**轮询参数**:
-- 轮询间隔: 10秒
-- 总超时: 1小时
-- 下载超时: 60分钟
-- 重试次数: 最多5次
+**钉钉通知（可选）**：
+- 在 `config.yaml` 中配置 `dingtalk.webhook` 启用任务完成通知
+- 配置格式：
+  ```yaml
+  dingtalk:
+    webhook: "https://oapi.dingtalk.com/robot/send?access_token=YOUR_TOKEN"
+  ```
+- 如果未配置 webhook，则不发送通知
 
 ---
 
-## 三、下载音视频文件
+## 步骤三：下载文件
 
-### 3.1 下载目录
+轮询脚本自动处理，文件保存到：
+- 音频：`{file_audio}`
+- 视频：`{file_video}`
 
-```
-/data/notebooklm/{yyyy-mm-dd}/
-```
-
-### 3.2 文件命名
-
-```
-音频: 大模型动态20260308.m4a
-视频: 大模型动态20260308.mp4
-```
-
-### 3.3 下载命令
-
-```bash
-# 下载音频
-notebooklm download audio --latest -n {notebook_id} {file_audio} --force
-
-# 下载视频
-notebooklm download video --latest -n {notebook_id} {file_video} --force
-```
-
-### 3.4 重试机制
-
-- 下载失败后自动重试
-- 最多重试5次
-- 每次重试间隔5秒
+失败自动重试，最多5次。
 
 ---
 
-## 四、设置文档权限
-
-调用 `feishu-set-share` skill 设置文档公开分享:
+## 步骤四：设置文档权限
 
 ```bash
 source ~/.zshrc && python3 ~/.claude/skills/feishu-set-share/scripts/feishu_set_share.py \
@@ -257,54 +189,21 @@ source ~/.zshrc && python3 ~/.claude/skills/feishu-set-share/scripts/feishu_set_
 
 ## 状态查询
 
-### 查看生成状态
-
 ```bash
+# 查看状态
 cat {file_status}
-```
 
-**状态文件格式**:
-```json
-{
-  "audio": {
-    "status": "completed",
-    "path": "/data/notebooklm/2026-03-08/大模型动态20260308.m4a",
-    "completed_at": "2026-03-08T20:35:00"
-  },
-  "video": {
-    "status": "completed",
-    "path": "/data/notebooklm/2026-03-08/大模型动态20260308.mp4",
-    "completed_at": "2026-03-08T20:40:00"
-  },
-  "meta": {
-    "notebook_id": "xxx",
-    "started_at": "2026-03-08T20:30:00"
-  }
-}
-```
-
-### 查看处理日志
-
-```bash
+# 查看日志
 cat {file_log}
-```
 
-### 查看进程状态
-
-```bash
+# 查看进程
 ps -p $(cat {file_pid})
 ```
 
 ---
 
-## 完整示例
+## 输出示例
 
-**用户输入**:
-```
-把最新的飞书文档转成播客
-```
-
-**输出**:
 ```
 ✅ 播客生成任务已提交!
 
@@ -313,11 +212,8 @@ ps -p $(cat {file_pid})
 📝 副标题: Kimi收入暴增，Gemini攻克物理难题
 
 📁 输出目录: /data/notebooklm/2026-03-08/
-📄 Markdown: 大模型动态20260308.md
 🎵 音频: 大模型动态20260308.m4a (生成中...)
 🎬 视频: 大模型动态20260308.mp4 (生成中...)
-📝 日志: 大模型动态20260308.log
-📊 状态: 大模型动态20260308.status
 
 💡 查看状态: cat /data/notebooklm/2026-03-08/大模型动态20260308.status
 
@@ -326,33 +222,21 @@ ps -p $(cat {file_pid})
 
 ---
 
-## 参数说明
-
-| 参数 | 说明 | 默认值 |
-|------|------|--------|
-| folderToken | 飞书文件夹 Token | 需要配置 |
-| path_output | 输出目录 | /data/notebooklm/{yyyy-mm-dd} |
-| poll_interval | 轮询间隔(秒) | 10 |
-| timeout | 生成超时(秒) | 3600 (1小时) |
-| download_timeout | 下载超时(秒) | 3600 (60分钟) |
-| max_retries | 下载重试次数 | 5 |
-
----
-
 ## 注意事项
 
-1. **分块读取**: 飞书文档可能很长，必须使用分块读取策略
-2. **标题格式**: 必须为"大模型动态yyyy-mm-dd"
-3. **日期表述**: 不要说"昨天、今天"，而是具体日期（从文档标题提取）
-4. **不提来源**: 播客中不提及新闻来源
-5. **视频第一帧**: 包含背景图、主标题、副标题
-6. **播客时长**: 控制在10分钟以内
-7. **后台处理**: 不阻塞主会话，避免上下文溢出
-8. **并行下载**: 音视频独立处理，谁先完成谁先下载
+1. **双重嵌套JSON** - 飞书文档返回格式特殊，需正确解析
+2. **移除URL** - 保存Markdown前移除正文中的链接
+3. **不重复提交** - 音视频任务各提交一次即可
+4. **日期表述** - 播客中用具体日期，不说"昨天今天"
+5. **轮询间隔** - 60秒，避免频繁请求
+6. **虚拟环境** - `poll_podcast.py` 需在开头设置虚拟环境 PATH，否则后台进程找不到 `notebooklm` 命令
 
 ---
-**版本**: v4.1.0
+**版本**: v5.0.4
 **更新说明**:
-- v4.1.0: 按照用户需求重新整理文档结构，明确四个步骤
-- v4.0.0: 增加分块读取策略说明；完善视频提示词；统一命令格式
-- v3.0.0: 重构工作流程；状态文件改为独立文件；轮询间隔10秒
+- v5.0.4: 钉钉 webhook 改为从 `config.yaml` 配置文件读取，未配置则不发通知
+- v5.0.3: 新增钉钉通知功能（可选）；添加 `--dingtalk-webhook` 参数
+- v5.0.2: 新增 `parse_feishu_doc.py` 脚本固化飞书文档解析流程
+- v5.0.1: 修复 `poll_podcast.py` 后台进程找不到 notebooklm 的问题；修复 `wait_for_artifact` 调用缺少参数问题
+- v5.0.0: 简化文档结构；增加移除URL步骤；轮询间隔改为60秒；强调不重复提交任务
+- v4.1.0: 明确四个步骤；增加分块读取策略

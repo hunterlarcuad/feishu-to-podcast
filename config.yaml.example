@@ -1,0 +1,8 @@
+# 飞书转播客配置文件示例
+# 复制此文件为 config.yaml 并填入你的配置
+
+# 钉钉通知配置（可选）
+dingtalk:
+  # 钉钉机器人 Webhook 地址
+  # 获取方式：钉钉群设置 -> 智能群助手 -> 添加机器人 -> 自定义
+  webhook: ""  # 例如：https://oapi.dingtalk.com/robot/send?access_token=YOUR_TOKEN

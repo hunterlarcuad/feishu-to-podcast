@@ -12,7 +12,7 @@ NotebookLM 播客生成后台监控脚本
         --video-name 大模型动态20260308.mp4 \
         --status-file /data/notebooklm/2026-03-08/大模型动态20260308.status \
         --log-file /data/notebooklm/2026-03-08/大模型动态20260308.log \
-        --poll-interval 10 \
+        --poll-interval 60 \
         --timeout 3600 \
         --download-timeout 3600 \
         --max-retries 5
@@ -20,9 +20,10 @@ NotebookLM 播客生成后台监控脚本
 功能:
     1. 并行轮询音频和视频生成状态
     2. 各自完成后立即下载
-    3. 下载失败自动重试（最多5次）
+    3. 下载失败自动重试（最多5次)
     4. 更新状态文件供主进程查询
     5. 输出日志到指定文件
+    6. 完成后发送钉钉通知（可选）
 """
 
 import argparse
@@ -32,9 +33,42 @@ import subprocess
 import sys
 import time
 import threading
+import urllib.request
+import urllib.error
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
+
+# 尝试导入 yaml，如果没有则使用简单的配置解析
+try:
+    import yaml
+    HAS_YAML = True
+except ImportError:
+    HAS_YAML = False
+
+# 配置文件路径（与脚本同级目录）
+CONFIG_FILE = Path(__file__).parent.parent / "config.yaml"
+
+
+def load_config() -> dict:
+    """加载配置文件"""
+    if not HAS_YAML:
+        return {}
+
+    if not CONFIG_FILE.exists():
+        return {}
+
+    try:
+        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            return yaml.safe_load(f) or {}
+    except Exception:
+        return {}
+
+# 添加虚拟环境到 PATH，确保 notebooklm 命令可用
+# 注意：需要根据你的实际路径修改
+VENV_PATH = Path.home() / ".claude" / "skills" / "anything-to-notebooklm" / ".venv" / "bin"
+if VENV_PATH.exists():
+    os.environ["PATH"] = str(VENV_PATH) + ":" + os.environ.get("PATH", "")
 
 # 状态文件写入锁
 _status_lock = threading.Lock()
@@ -99,7 +133,7 @@ def wait_for_artifact(
     artifact_type: str,
     status_file: Path,
     timeout: int = 300,
-    poll_interval: int = 10,
+    poll_interval: int = 60,
     log_file: Path | None = None,
     quiet: bool = False,
 ) -> tuple[bool, dict]:
@@ -136,6 +170,38 @@ def wait_for_artifact(
         time.sleep(poll_interval)
 
     return False, {"error": "timeout", "status": "timeout"}
+
+
+def send_dingtalk_notification(webhook_url: str, title: str, content: str) -> tuple[bool, str]:
+    """发送钉钉通知"""
+    if not webhook_url:
+        return False, "未配置钉钉 Webhook"
+
+    message = {
+        "msgtype": "markdown",
+        "markdown": {
+            "title": title,
+            "text": content
+        }
+    }
+
+    try:
+        data = json.dumps(message).encode('utf-8')
+        req = urllib.request.Request(
+            webhook_url,
+            data=data,
+            headers={'Content-Type': 'application/json'},
+            method='POST'
+        )
+        with urllib.request.urlopen(req) as response:
+            result_str = response.read().decode('utf-8')
+            result = json.loads(result_str)
+            if result.get('errcode', 0) == 0:
+                return True, "钉钉通知发送成功"
+            else:
+                return False, f"钉钉返回错误: {result}"
+    except Exception as e:
+        return False, f"发送钉钉通知异常: {e}"
 
 
 def download_artifact(
@@ -198,7 +264,10 @@ def process_artifact(
     wait_success, wait_result = wait_for_artifact(
         notebook_id,
         artifact_id,
+        artifact_type,
+        status_file,
         timeout=timeout,
+        poll_interval=poll_interval,
         log_file=log_file,
         quiet=quiet,
     )
@@ -285,6 +354,12 @@ def main():
     output_dir = Path(args.output_dir)
     status_file = Path(args.status_file)
     log_file = Path(args.log_file) if args.log_file else None
+
+    # 从配置文件读取钉钉 webhook
+    config = load_config()
+    dingtalk_webhook = config.get("dingtalk", {}).get("webhook", "")
+    if not dingtalk_webhook:
+        log("未配置钉钉 webhook，将不发送通知", log_file, args.quiet)
 
     # 创建输出目录
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -373,6 +448,40 @@ def main():
         path = res.get("path", "")
         log(f"{atype}: {status}" + (f" -> {path}" if path else ""), log_file, args.quiet)
     log("=" * 50, log_file, args.quiet)
+
+    # 发送钉钉通知
+    if dingtalk_webhook:
+        audio_status = results.get("audio", {}).get("status", "unknown")
+        video_status = results.get("video", {}).get("status", "unknown")
+
+        audio_path = results.get("audio", {}).get("path", "")
+        video_path = results.get("video", {}).get("path", "")
+
+        # 构建通知内容
+        content_lines = [
+            f"**音频**: {audio_status}" + (f" ({audio_path})" if audio_path else ""),
+            f"**视频**: {video_status}" + (f" ({video_path})" if video_path else ""),
+            f"**输出目录**: {output_dir}",
+        ]
+
+        if audio_status == "completed" and video_status == "completed":
+            title = "✅ 播客生成成功"
+            content_lines.insert(0, "所有文件已成功生成并下载!")
+        else:
+            title = "⚠️ 播客生成完成(部分失败)"
+            content_lines.insert(0, "请检查日志文件了解详情")
+
+        content = "\n\n".join(content_lines)
+
+        success, msg = send_dingtalk_notification(
+            dingtalk_webhook,
+            title,
+            content
+        )
+        if success:
+            log("钉钉通知已发送", log_file, args.quiet)
+        else:
+            log(f"钉钉通知发送失败: {msg}", log_file, args.quiet)
 
 
 if __name__ == "__main__":
