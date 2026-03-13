@@ -12,10 +12,11 @@ NotebookLM 播客生成后台监控脚本
         --video-name 大模型动态20260308.mp4 \
         --status-file /data/notebooklm/2026-03-08/大模型动态20260308.status \
         --log-file /data/notebooklm/2026-03-08/大模型动态20260308.log \
-        --poll-interval 60 \
+        --poll-interval 10 \
         --timeout 3600 \
         --download-timeout 3600 \
-        --max-retries 5
+        --max-retries 5 \
+        --dingtalk-webhook <钉钉机器人webhook地址>  # 可选
 
 功能:
     1. 并行轮询音频和视频生成状态
@@ -65,7 +66,6 @@ def load_config() -> dict:
         return {}
 
 # 添加虚拟环境到 PATH，确保 notebooklm 命令可用
-# 注意：需要根据你的实际路径修改
 VENV_PATH = Path.home() / ".claude" / "skills" / "anything-to-notebooklm" / ".venv" / "bin"
 if VENV_PATH.exists():
     os.environ["PATH"] = str(VENV_PATH) + ":" + os.environ.get("PATH", "")

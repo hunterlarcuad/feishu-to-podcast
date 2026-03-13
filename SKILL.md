@@ -202,6 +202,31 @@ ps -p $(cat {file_pid})
 
 ---
 
+## NotebookLM 管理
+
+### 列出所有笔记本
+
+```bash
+source ~/.claude/skills/anything-to-notebooklm/.venv/bin/activate
+notebooklm list --json
+```
+
+### 删除笔记本
+
+```bash
+source ~/.claude/skills/anything-to-notebooklm/.venv/bin/activate
+
+# 删除指定笔记本（-y 跳过确认）
+notebooklm delete -n {notebook_id} -y
+
+# 支持部分 ID 匹配
+notebooklm delete -n abc123 -y  # 匹配 abc123...
+```
+
+**注意**：删除命令格式为 `notebooklm delete -n <id> -y`，不是 `notebooklm delete <id>`
+
+---
+
 ## 输出示例
 
 ```
@@ -232,8 +257,9 @@ ps -p $(cat {file_pid})
 6. **虚拟环境** - `poll_podcast.py` 需在开头设置虚拟环境 PATH，否则后台进程找不到 `notebooklm` 命令
 
 ---
-**版本**: v5.0.4
+**版本**: v5.0.5
 **更新说明**:
+- v5.0.5: 新增 NotebookLM 管理命令（列出、删除笔记本），明确 delete 命令参数格式
 - v5.0.4: 钉钉 webhook 改为从 `config.yaml` 配置文件读取，未配置则不发通知
 - v5.0.3: 新增钉钉通知功能（可选）；添加 `--dingtalk-webhook` 参数
 - v5.0.2: 新增 `parse_feishu_doc.py` 脚本固化飞书文档解析流程
